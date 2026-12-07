@@ -22,6 +22,11 @@ import { planningDesk } from "./program/planning.js";
 import { addFilm, addGrant, revokeGrant } from "./program/licensing.js";
 import { assignCopy, cueCheck, inspectCopy, materialStatus, receiveCopy, registerCopy, returnCopies, sendCopy } from "./program/materials.js";
 import { rightsReport, screenReadiness } from "./program/readiness.js";
+import {
+  acceptHandover, applyHandover, cancelHandover, decideHandover, effectHandover,
+  financeHandover, handoverDetail, listHandovers, passOverview, personDoors,
+  previewHandover, rejectHandover,
+} from "./handover/handover.js";
 
 interface Command {
   roles: Role[];
@@ -78,6 +83,31 @@ const commandMap = new Map<string, Command>(Object.entries({
   "/self/refund": command(customer,"id",(s,b,a)=>customerRefund(s,b,a.id)),
   "/self/wait": command(customer,"session",(s,b,a)=>joinQueue(s,b,a.id)),
   "/self/withdraw": command(customer,"id",(s,b,a,at)=>withdraw(s,onlyId(b),a.id,at)),
+  // 行业通证代表交接：单位负责人申请、新代表接受、服务办/负责人生效（含常见路径别名）
+  "/self/handover": command(customer,"id",applyHandover),
+  "/self/handover/apply": command(customer,"id",applyHandover),
+  "/self/handover-apply": command(customer,"id",applyHandover),
+  "/self/pass-handover": command(customer,"id",applyHandover),
+  "/program/handover": command(["program","customer"],"id",applyHandover),
+  "/program/handover/apply": command(program,"id",applyHandover),
+  "/program/pass-handover": command(["program","customer"],"id",applyHandover),
+  "/self/handover/accept": command(customer,"id",acceptHandover),
+  "/self/handover/confirm": command(customer,"id",acceptHandover),
+  "/self/handover-accept": command(customer,"id",acceptHandover),
+  "/program/handover/accept": command(["program","customer"],"id",acceptHandover),
+  "/self/handover/effect": command(["customer","program"],"id",effectHandover),
+  "/self/handover/activate": command(["customer","program"],"id",effectHandover),
+  "/self/handover-effect": command(["customer","program"],"id",effectHandover),
+  "/program/handover/effect": command(["program","customer"],"id",effectHandover),
+  "/program/handover/activate": command(["program","customer"],"id",effectHandover),
+  "/self/handover/decide": command(customer,"id",decideHandover),
+  "/self/handover/choose": command(customer,"id",decideHandover),
+  "/self/handover/resolve": command(customer,"id",decideHandover),
+  "/program/handover/decide": command(["program","customer"],"id",decideHandover),
+  "/self/handover/cancel": command(customer,"id",cancelHandover),
+  "/self/handover/reject": command(customer,"id",rejectHandover),
+  "/self/handover-cancel": command(customer,"id",cancelHandover),
+  "/program/handover/cancel": command(["program","customer"],"id",cancelHandover),
   "/finance/statement": command(finance,"id",(s,b,_,at)=>{
     const data=object(b,["id","site","day"]);
     return createStatement(s,id(data.id,"清单"),id(data.site,"场馆"),timestamp(data.day,"结算日"),at);
@@ -178,6 +208,45 @@ function staffRead(path: string,a: Operator,s: State,query: URLSearchParams,now:
       const {from,until}=dateRange(query,now);
       return itinerary(s,a.id,from,until,now);
     }
+    case "/self/handover/preview": {
+      requireRole(a,customer);
+      return previewHandover(s,queryId(query,"pass"),queryId(query,"to"),now);
+    }
+    case "/self/handover":
+      requireRole(a,customer);
+      return handoverDetail(s,queryId(query,"id"),a.id,now);
+    case "/self/handovers":
+      requireRole(a,customer);
+      if(query.has("id")) {
+        return handoverDetail(s,queryId(query,"id"),a.id,now);
+      }
+      return listHandovers(s,{actor:a.id,pass:optId(query,"pass"),status:optId(query,"status")},now);
+    case "/self/pass": {
+      requireRole(a,customer);
+      const key=optId(query,"id") ?? queryId(query,"pass");
+      return passOverview(s,key,a.id,now);
+    }
+    case "/program/handover":
+      requireRole(a,program);
+      return handoverDetail(s,queryId(query,"id"),undefined,now);
+    case "/program/handovers":
+      requireRole(a,program);
+      if(query.has("id")) {
+        return handoverDetail(s,queryId(query,"id"),undefined,now);
+      }
+      return listHandovers(s,{pass:optId(query,"pass"),status:optId(query,"status")},now);
+    case "/finance/handover":
+      requireRole(a,finance);
+      return financeHandover(s,queryId(query,"id"),now);
+    case "/finance/handovers":
+      requireRole(a,finance);
+      if(query.has("id")) {
+        return financeHandover(s,queryId(query,"id"),now);
+      }
+      return listHandovers(s,{pass:optId(query,"pass")},now);
+    case "/venue/attendee":
+      requireRole(a,venue);
+      return personDoors(s,a.id,queryId(query,"customer"),now);
     case "/finance/day":
       requireRole(a,finance);
       return siteDay(s,queryId(query,"site"),queryTime(query,"day",isoDay(now)));

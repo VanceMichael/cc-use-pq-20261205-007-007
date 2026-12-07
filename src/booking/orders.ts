@@ -3,7 +3,7 @@ import { amount, blocked, forbidden, get, id, integer, MINUTE, object, text, tim
 import { screening } from "../program/calendar.js";
 import { ledger } from "../accounts/ledger.js";
 import { effectiveHold, selection } from "./inventory.js";
-import { verifyAccess, voucherDiscount } from "./benefits.js";
+import { verifyAccess, voucherDiscount, guardPassSessionRound } from "./benefits.js";
 
 function ensureSale(show: Session, at: number) {
   if(show.status!=="published" || !within(show.saleStart,show.saleEnd,at)) {
@@ -31,6 +31,9 @@ export function createHold(s: State,input: unknown,requestedBy?: string) {
   verifyAccess(s,show,customer,pass,at);
   if(pass!==null && quantity!==1) {
     blocked("pass_personal","每份通证每场只供一人");
+  }
+  if(pass!==null) {
+    guardPassSessionRound(s,pass,show.id,at);
   }
   if(s.holds.some(x=>x.session===show.id && x.customer===customer && effectiveHold(x,at)) ||
       s.orders.some(x=>x.session===show.id && x.customer===customer && x.status==="active")) {
@@ -86,7 +89,7 @@ export function confirm(s: State,input: unknown,customer: string) {
   }
   const tickets:Ticket[]=Array.from({length:hold.quantity},(_,i)=>({
     id:key+"~"+(i+1),session:show.id,order:key,seat:hold.seats[i]??null,status:"valid",
-    admittedAt:null,entrance:null,
+    admittedAt:null,entrance:null,attendee:customer,
   }));
   const order:Order={id:key,hold:hold.id,session:show.id,customer,at,subtotal,discount:hold.discount,
     paid,paymentReference:reference,pass:hold.pass,voucher:hold.voucher,

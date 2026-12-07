@@ -77,6 +77,24 @@ export function verifyAccess(s: State, show: Session, customerId: string, passId
   return pass;
 }
 
+/**
+ * 一份通证对同一场次轮次至多保留一份承诺（有效预留或已购订单）。
+ * 交接期间原、新代表不得各占一份额度另买同一轮票；交接改绑后的原票本身就是该轮承诺。
+ */
+export function guardPassSessionRound(s: State, passId: string, sessionId: string, at: number, currentHold?: string) {
+  const hold=s.holds.find(row=>row.pass===passId && row.session===sessionId &&
+    row.id!==currentHold && effectiveHold(row,at));
+  if(hold) {
+    blocked("same_round_committed","该通证本场已有有效预留，不能再为同一轮另占额度",
+      {session:sessionId,existing:hold.id,kind:"hold"});
+  }
+  const order=s.orders.find(row=>row.pass===passId && row.session===sessionId && row.status==="active");
+  if(order) {
+    blocked("same_round_committed","该通证本场已有已购票，交接前后均不得由两位代表重复购买同一轮",
+      {session:sessionId,existing:order.id,kind:"order",orderCustomer:order.customer});
+  }
+}
+
 export function voucherDiscount(s: State, show: Session, key: string|null, at: number, subtotal: number) {
   if(key===null) {
     return 0;

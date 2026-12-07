@@ -109,6 +109,8 @@ export interface Ticket {
   status: "valid" | "scanned" | "void";
   admittedAt: number | null;
   entrance: string | null;
+  /** 当前有权凭票入场的代表（观众编号）；交接生效后可改绑新代表，订单付款人保持不变 */
+  attendee: string;
 }
 
 export interface Order {
@@ -173,6 +175,94 @@ export interface Scan {
   firstScan: string | null;
 }
 
+/** 代表交接单状态：申请 -> 接受 -> 生效；撤销/驳回为终态 */
+export type HandoverStatus = "applied" | "accepted" | "effective" | "cancelled";
+/** 交接单内每张行业票的分类 */
+export type HandoverItemCategory =
+  | "admitted"        // 原代表已入场，真实记录永久保护
+  | "near_start"      // 距开映不足交接提前量，快开场票留给原代表
+  | "transferable"    // 已购、时间足够远，可在资格满足时转交
+  | "unusable";        // 场次未发布等不能继续使用的情形
+
+export type HandoverDecision = "transfer" | "keep" | "refund";
+export type HandoverItemStatus = "planned" | "transferred" | "kept" | "refunded";
+
+export interface HandoverItem {
+  key: string;
+  session: string;
+  order: string;
+  ticket: string;
+  seat: string | null;
+  category: HandoverItemCategory;
+  reason: string;
+  /** 交接前该票的到场代表 */
+  from: string;
+  /** 申请的新代表 */
+  to: string | null;
+  decision: HandoverDecision;
+  status: HandoverItemStatus;
+  /** 新代表是否满足该场年龄与人员资格（年龄门槛） */
+  eligible: boolean;
+  eligibilityCode: string | null;
+  minimumAge: number;
+  customerAge: number | null;
+  start: number;
+  paid: number;
+  paymentReference: string | null;
+  paymentEntry: number | null;
+  refundEntry: number | null;
+  refundedAt: number | null;
+  transferredAt: number | null;
+  admittedAt: number | null;
+  entrance: string | null;
+  note: string | null;
+  /** 申请之后、生效之前才付款成单而在生效时补入的票 */
+  addedAtEffect: boolean;
+}
+
+export interface HandoverHold {
+  id: string;
+  session: string;
+  customer: string;
+  quantity: number;
+  at: number;
+  expires: number;
+  status: string;
+  unitPrice: number;
+}
+
+export interface HandoverStep {
+  stage: "applied" | "decided" | "accepted" | "effective" | "cancelled";
+  at: number;
+  actor: string;
+  note?: string;
+}
+
+export interface Handover {
+  id: string;
+  pass: string;
+  /** 发起交接的单位负责人账户（通证所有人） */
+  head: string;
+  /** 交接时的原指定代表（通证使用人） */
+  from: string;
+  /** 申请接收的新代表 */
+  to: string;
+  at: number;
+  /** 转交提前量（分钟）：距开映不足此值的票留给原代表 */
+  leadMinutes: number;
+  status: HandoverStatus;
+  reason: string | null;
+  items: HandoverItem[];
+  holds: HandoverHold[];
+  steps: HandoverStep[];
+  acceptedAt: number | null;
+  acceptedBy: string | null;
+  effectiveAt: number | null;
+  effectiveBy: string | null;
+  cancelledAt: number | null;
+  cancelledBy: string | null;
+}
+
 export interface State {
   formatVersion: number;
   revision: number;
@@ -194,6 +284,7 @@ export interface State {
   copies: Copy[];
   deliveries: Delivery[];
   assignments: Assignment[];
+  handovers: Handover[];
 }
 
 export function newState(): State {
@@ -218,5 +309,20 @@ export function newState(): State {
     copies: [],
     deliveries: [],
     assignments: [],
+    handovers: [],
   };
+}
+
+/** 兼容早期快照：补齐新集合与票的到场人绑定 */
+export function normalizeState(raw: State): State {
+  if (!Array.isArray(raw.handovers)) {
+    raw.handovers = [];
+  }
+  for (const ticket of raw.tickets) {
+    if (!ticket.attendee) {
+      const order = raw.orders.find(row => row.ticketIds.includes(ticket.id));
+      ticket.attendee = order?.customer ?? "";
+    }
+  }
+  return raw;
 }

@@ -87,6 +87,43 @@ export function auditFestival(s: State,at: number) {
     const promised=s.holds.filter(x=>x.pass===pass.id && effectiveHold(x,at)).length;
     put(issues,pass.id,"已使用通证",active,pass.used);
     put(issues,pass.id,"通证额度",true,active+promised<=pass.quota);
+    // 同一通证同一场次轮次至多一份有效承诺，交接双方不得各占一份
+    const rounds=new Map<string,number>();
+    for(const order of s.orders.filter(x=>x.pass===pass.id && x.status==="active")) {
+      rounds.set(order.session,(rounds.get(order.session)??0)+1);
+    }
+    for(const hold of s.holds.filter(x=>x.pass===pass.id && effectiveHold(x,at))) {
+      rounds.set(hold.session,(rounds.get(hold.session)??0)+1);
+    }
+    for(const [session,count] of rounds) {
+      put(issues,pass.id+"@"+session,"同轮通证承诺唯一",true,count<=1);
+    }
+  }
+  for(const h of s.handovers) {
+    for(const item of h.items) {
+      const ticket=s.tickets.find(x=>x.id===item.ticket);
+      put(issues,h.id+":"+item.ticket,"交接票仍存在",true,Boolean(ticket));
+      if(!ticket) {
+        continue;
+      }
+      if(h.status==="effective") {
+        if(item.decision==="transfer") {
+          put(issues,h.id+":"+item.ticket,"转交后到场代表",h.to,ticket.attendee);
+        } else if(item.decision==="keep") {
+          put(issues,h.id+":"+item.ticket,"保留票到场代表",item.from,ticket.attendee);
+        }
+        if(item.category==="admitted" && ticket.status!=="scanned") {
+          put(issues,h.id+":"+item.ticket,"已看场记录保持已入场","scanned",ticket.status);
+        }
+      }
+      if(item.decision==="refund" && item.status==="refunded") {
+        put(issues,h.id+":"+item.ticket,"交接退票票状态","void",ticket.status);
+      }
+    }
+    const openForPass=s.handovers.filter(x=>x.pass===h.pass && (x.status==="applied"||x.status==="accepted"));
+    if(openForPass.length>1) {
+      put(issues,h.id,"同一通证进行中交接唯一",1,openForPass.length);
+    }
   }
   for(const voucher of s.vouchers) {
     const sold=s.orders.filter(x=>x.voucher===voucher.id && x.status==="active").length;
@@ -105,5 +142,7 @@ export function auditFestival(s: State,at: number) {
     activeOrders:s.orders.filter(x=>x.status==="active").length,
     gateAdmissions:s.scans.filter(x=>x.result==="accepted").length,
     openStatements:s.statements.filter(x=>x.acknowledgedAt===null).length,
+    handovers:s.handovers.length,
+    effectiveHandovers:s.handovers.filter(x=>x.status==="effective").length,
   };
 }

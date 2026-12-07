@@ -2,9 +2,10 @@ import type { Scan, State } from "../kernel/state.js";
 import { blocked, get, id, MINUTE, object, text, timestamp, within } from "../kernel/validation.js";
 import { screenById, screening } from "../program/calendar.js";
 import { entrances } from "../booking/inventory.js";
+import { doorBindings, ticketEntitlement } from "../handover/handover.js";
 
 export function scanTicket(s: State,input: unknown,site: string) {
-  const body=object(input,["id","session","ticket","entrance","at"]);
+  const body=object(input,["id","session","ticket","entrance","at","attendee","customer"]);
   const show=screening(s,id(body.session,"场次"));
   const venue=screenById(s,show.screen);
   const at=timestamp(body.at,"核票时点");
@@ -18,6 +19,16 @@ export function scanTicket(s: State,input: unknown,site: string) {
   const ticket=get(s.tickets,x=>x.id===text(body.ticket,"票号",80),"票");
   if(ticket.session!==show.id || ticket.status==="void") {
     blocked("wrong_ticket","票不适用于该场或已经作废");
+  }
+  // 入口按到场人核对：若闸机登记了到场代表，必须与票当前绑定的代表一致
+  const declared=body.attendee ?? body.customer;
+  if(declared!==undefined && declared!==null) {
+    const arrival=id(declared,"到场代表");
+    const entitlement=ticketEntitlement(s,ticket);
+    if(entitlement.attendee!==arrival) {
+      blocked("attendee_mismatch","到场人与票面上当前有权入场的代表不符",
+        {ticket:ticket.id,expected:entitlement.attendee,arrival,handover:entitlement.handover,kind:entitlement.kind});
+    }
   }
   const key=id(body.id,"核票凭据");
   if(s.scans.some(x=>x.id===key)) {
@@ -35,7 +46,7 @@ export function scanTicket(s: State,input: unknown,site: string) {
     ticket.entrance=gate;
   }
   s.scans.push(scan);
-  return {scan,ticket};
+  return {scan,ticket,entitlement:ticketEntitlement(s,ticket)};
 }
 
 export function doorCounts(s: State,key: string,site: string) {
@@ -54,5 +65,7 @@ export function doorCounts(s: State,key: string,site: string) {
       entrance:name,
       admitted:scans.filter(x=>x.entrance===name && x.result==="accepted").length,
     })),
+    // 每张票当前绑定的到场代表及交接身份，供入口按到场人认出受保护原场与转交新场
+    bindings:doorBindings(s,key),
   };
 }
